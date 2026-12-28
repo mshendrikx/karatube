@@ -500,14 +500,12 @@ def delqueue(queueid):
 @login_required
 def player():
 
-    if current_user.admin != "X":
-        roomadm = Roomadm.query.filter_by(
-            roomid=current_user.roomid, userid=current_user.id
-        ).first()
-        if not roomadm:
-            flash(_("User is not room admin."))
-            flash("alert-danger")
-            return redirect(url_for("main.index"))
+    # Keep route access consistent with the room-admin flag used to expose
+    # the Player link in the navigation.
+    if current_user.admin != "X" and current_user.roomadm != "X":
+        flash(_("User is not room admin."))
+        flash("alert-danger")
+        return redirect(url_for("main.index"))
 
     room = Room.query.filter_by(roomid=current_user.roomid).first()
     if not room:
