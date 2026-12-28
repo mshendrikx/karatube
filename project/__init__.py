@@ -107,7 +107,7 @@ def create_app():
         replace_existing=True,
     )
 
-    from .models import User, Room, Roomadm, Config
+    from .models import User, Room, RoomPlayer, Roomadm, Config
 
     with app.app_context():
         # Create the database tables if they don't exist
