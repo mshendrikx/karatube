@@ -5,6 +5,7 @@ import io
 import base64
 import time
 import uuid
+import logging
 
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from flask_login import login_required, current_user, logout_user
@@ -60,6 +61,7 @@ class PlayerData:
 
 LOCK_QUEUE = {}
 SESSION_MUSICS = {}
+PLAYER_SCREEN_POLLS_SEEN = {}
 
 main = Blueprint("main", __name__)
 
@@ -513,14 +515,18 @@ def player():
         flash("alert-danger")
         return redirect(url_for("main.index"))
 
-    # A new player screen takes ownership of playback for this room.
-    screen_id = str(uuid.uuid4())
-    db.session.execute(
-        mysql_insert(RoomPlayer)
-        .values(roomid=current_user.roomid, screen_id=screen_id)
-        .on_duplicate_key_update(screen_id=screen_id)
-    )
-    db.session.commit()
+    # A newly opened player takes ownership. A refresh of the same active
+    # screen keeps its ID, while a stale screen cannot take ownership back.
+    requested_screen_id = request.args.get("screen_id")
+    active_screen = RoomPlayer.query.filter_by(roomid=current_user.roomid).first()
+    if requested_screen_id:
+        if not active_screen or active_screen.screen_id != requested_screen_id:
+            return redirect(url_for("main.index"))
+        screen_id = requested_screen_id
+    else:
+        # A GET can be duplicated or prefetched by the browser. Defer room
+        # ownership until the rendered player explicitly starts below.
+        screen_id = str(uuid.uuid4())
 
     # Ensure a room password exists and build qrcode_data
     if room.password:
@@ -579,13 +585,65 @@ def player():
     )
 
 
+@main.route("/player/start", methods=["POST"])
+@login_required
+def playerstart():
+
+    if current_user.admin != "X" and current_user.roomadm != "X":
+        return jsonify({"error": "User is not room admin."}), 403
+
+    room = Room.query.filter_by(roomid=current_user.roomid).first()
+    if not room:
+        return jsonify({"error": "Room is not in database."}), 404
+
+    payload = request.get_json(silent=True) or {}
+    screen_id = payload.get("screen_id")
+    try:
+        screen_id = str(uuid.UUID(screen_id))
+    except (TypeError, ValueError, AttributeError):
+        return jsonify({"error": "Invalid player screen ID."}), 400
+
+    # Discard refresh commands queued for the screen this one replaces.
+    Controls.query.filter_by(
+        roomid=current_user.roomid, command="refresh"
+    ).delete(synchronize_session=False)
+    db.session.execute(
+        mysql_insert(RoomPlayer)
+        .values(roomid=current_user.roomid, screen_id=screen_id)
+        .on_duplicate_key_update(screen_id=screen_id)
+    )
+    db.session.commit()
+    logging.info(
+        "Player screen started: room=%s screen_id=%s referrer=%s",
+        current_user.roomid,
+        screen_id,
+        request.referrer,
+    )
+    return jsonify({"started": True})
+
+
 @main.route("/screenupdate")
 @login_required
 def screenupdate():
 
     active_screen = RoomPlayer.query.filter_by(roomid=current_user.roomid).first()
     if not active_screen or request.args.get("screen_id") != active_screen.screen_id:
+        logging.warning(
+            "Player screen mismatch: room=%s requested_screen_id=%s active_screen_id=%s",
+            current_user.roomid,
+            request.args.get("screen_id"),
+            active_screen.screen_id if active_screen else None,
+        )
         return jsonify({"disconnected": True})
+
+    requested_screen_id = request.args.get("screen_id")
+    if PLAYER_SCREEN_POLLS_SEEN.get(current_user.roomid) != requested_screen_id:
+        PLAYER_SCREEN_POLLS_SEEN[current_user.roomid] = requested_screen_id
+        logging.info(
+            "Player screen connected: room=%s screen_id=%s",
+            current_user.roomid,
+            requested_screen_id,
+        )
 
     try:
         first = True

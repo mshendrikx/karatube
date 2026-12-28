@@ -16,9 +16,14 @@
     var updateRatio = 1000
     var songInterval = 10000
     var queueId = '';
+    var screenDisconnected = false;
+    const playerUrl = "{{ url_for('main.player', screen_id=screen_id) }}";
+
+    // Keep the active screen ID on the URL so reloads preserve ownership.
+    window.history.replaceState(null, "", playerUrl);
 
     function refreshPage() {
-      location.reload();
+      location.assign(playerUrl);
     }
 
     function toggleVideoFullscreen() {
@@ -44,7 +49,12 @@
         url: "/screenupdate?screen_id={{ screen_id }}",
         success: function (data) {
           if (data.disconnected) {
-            window.location.replace("/");
+            screenDisconnected = true;
+            const karaokeVideo = document.getElementById("video");
+            karaokeVideo.pause();
+            karaokeVideo.removeAttribute("src");
+            karaokeVideo.load();
+            document.getElementById("overlay-disconnected").style.display = "grid";
             return;
           }
           screenData = data;
@@ -92,11 +102,14 @@
         error: function (jqXHR, textStatus, errorThrown) {
         }
       });
+      if (screenDisconnected) return;
       await new Promise(resolve => setTimeout(resolve, updateRatio));
+      if (screenDisconnected) return;
       await getLatestInfo();
     }
 
     async function exec_control() {
+      if (screenDisconnected) return;
       if (screenData.queueid === '') {
         $("#overlay-presents").hide();
         $("#overlay-singer").hide();
@@ -132,11 +145,28 @@
       $("#overlay-artist").hide();
     }
 
-    getLatestInfo();
+    async function startPlayerScreen() {
+      const response = await fetch("/player/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ screen_id: "{{ screen_id }}" })
+      });
+      if (!response.ok) throw new Error("Player screen start failed");
+    }
 
-    const intervalControl = setInterval(() => {
-      exec_control();
-    }, updateRatio);
+    window.addEventListener("DOMContentLoaded", () => {
+      startPlayerScreen().then(() => {
+        getLatestInfo();
+        setInterval(() => {
+          exec_control();
+        }, updateRatio);
+      }).catch(() => {
+        screenDisconnected = true;
+        const overlay = document.getElementById("overlay-disconnected");
+        overlay.textContent = "Could not start this player screen.";
+        overlay.style.display = "grid";
+      });
+    });
 
     // Screen size control
     function getWindowResolution() {
@@ -169,6 +199,9 @@
 
 <body>
 
+  <div id="overlay-disconnected" style="display:none; position:fixed; inset:0; z-index:10000; place-items:center; background:#000; color:#fff; font-size:clamp(1.5rem, 4vw, 3rem); text-align:center; padding:2rem;">
+    This player screen has been disconnected because another player screen started for this room.
+  </div>
   <div id="overlay-presents"></div>
   <div id="overlay-singer"></div>
   <div id="overlay-music">{{ _('Singing:') }}</div>
