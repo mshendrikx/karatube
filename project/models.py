@@ -64,6 +64,18 @@ class Room(db.Model):
         onupdate=db.func.current_timestamp(),
     )
 
+
+class RoomPlayer(db.Model):
+    """The screen currently controlling playback for a room."""
+
+    roomid = db.Column(db.String(100), primary_key=True)
+    screen_id = db.Column(db.String(36), nullable=False)
+    updated_at = db.Column(
+        db.DateTime,
+        default=db.func.current_timestamp(),
+        onupdate=db.func.current_timestamp(),
+    )
+
 class Queue(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     roomid = db.Column(db.String(100))

@@ -4,7 +4,9 @@ import qrcode
 import io
 import base64
 import time
+import uuid
 
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from flask_login import login_required, current_user, logout_user
 from urllib.request import urlretrieve
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -25,7 +27,7 @@ from .whatsapp_api import (
     whatsapp_send_message,
     whatsapp_restart_session,
 )
-from .models import User, MobVer, Room, Song, Queue, Roomadm, Config, Controls
+from .models import User, MobVer, Room, RoomPlayer, Song, Queue, Roomadm, Config, Controls
 from . import db
 
 from . import scheduler
@@ -513,6 +515,15 @@ def player():
         flash("alert-danger")
         return redirect(url_for("main.index"))
 
+    # A new player screen takes ownership of playback for this room.
+    screen_id = str(uuid.uuid4())
+    db.session.execute(
+        mysql_insert(RoomPlayer)
+        .values(roomid=current_user.roomid, screen_id=screen_id)
+        .on_duplicate_key_update(screen_id=screen_id)
+    )
+    db.session.commit()
+
     # Ensure a room password exists and build qrcode_data
     if room.password:
         roompass = room.password
@@ -566,12 +577,17 @@ def player():
         signup_img=signup_img,
         login_img=login_img,
         room=room,
+        screen_id=screen_id,
     )
 
 
 @main.route("/screenupdate")
 @login_required
 def screenupdate():
+
+    active_screen = RoomPlayer.query.filter_by(roomid=current_user.roomid).first()
+    if not active_screen or request.args.get("screen_id") != active_screen.screen_id:
+        return jsonify({"disconnected": True})
 
     try:
         first = True
@@ -645,6 +661,10 @@ def screenupdate():
 @main.route("/queueupdate")
 @login_required
 def queueupdate():
+
+    active_screen = RoomPlayer.query.filter_by(roomid=current_user.roomid).first()
+    if not active_screen or request.args.get("screen_id") != active_screen.screen_id:
+        return jsonify({"disconnected": True})
 
     queue_list = queue_get(roomid=current_user.roomid)
 

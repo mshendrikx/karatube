@@ -41,8 +41,12 @@
     
     async function getLatestInfo() {
       $.ajax({
-        url: "/screenupdate",
+        url: "/screenupdate?screen_id={{ screen_id }}",
         success: function (data) {
+          if (data.disconnected) {
+            window.location.replace("/");
+            return;
+          }
           screenData = data;
           updateRatio = parseInt(screenData.update_ratio);
           songInterval = parseInt(screenData.song_interval);
@@ -205,7 +209,7 @@
       // Fetch the next video URL from the server using AJAX
       video.src = "";
       video.pause();
-      fetch('/queueupdate');
+      fetch('/queueupdate?screen_id={{ screen_id }}');
     });
   </script>
 </body>
